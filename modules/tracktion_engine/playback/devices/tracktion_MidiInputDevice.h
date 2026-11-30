@@ -10,6 +10,21 @@
 
 namespace tracktion::inline engine {
 
+class MidiInputDevice;
+
+/** objekat 0052: a hook the HOST implements to eat incoming MIDI messages before the engine sees them.
+    Installed process-wide with MidiInputDevice::setIncomingMessageFilter(). */
+struct MidiInputMessageFilter
+{
+    virtual ~MidiInputMessageFilter() = default;
+
+    /** Called on the thread that delivers the message (CoreMIDI's, the injecting thread of a virtual device...),
+        for every message that comes in through MidiInputDevice::handleIncomingMidiMessage (juce::MidiInput*, ...).
+        Returning true CONSUMES it: nothing else sees it (not the instances - tracks, recording -, not the keyboard
+        state, not the "All MIDI Ins" mirror). Must neither block nor allocate. */
+    virtual bool consumeIncoming (MidiInputDevice&, const juce::MidiMessage&) noexcept = 0;
+};
+
 /** */
 class MidiInputDevice : public InputDevice,
                         public juce::MidiInputCallback,
@@ -96,6 +111,14 @@ public:
     juce::MidiKeyboardState keyboardState;
 
     void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+
+    /** objekat 0052: same as above, and tells whether the host's filter consumed the message (true = nothing else saw it). */
+    bool handleIncomingMidiMessageReportingConsumption (juce::MidiInput*, const juce::MidiMessage&);
+
+    /** objekat 0052: installs (or, with nullptr, removes) the host's filter. The filter must outlive every device
+        that can still deliver a message: pass nullptr before destroying the engine. */
+    static void setIncomingMessageFilter (MidiInputMessageFilter*) noexcept;
+
     virtual void handleIncomingMidiMessage (const juce::MidiMessage&, MPESourceID) = 0;
 
     RetrospectiveMidiBuffer* getRetrospectiveMidiBuffer() const     { return retrospectiveBuffer.get(); }

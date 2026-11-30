@@ -544,11 +544,33 @@ void MidiInputDevice::handleNoteOff (juce::MidiKeyboardState*, int /*midiChannel
     handleIncomingMidiMessage (juce::MidiMessage::noteOff (std::max (1, channelToUse.getChannelNumber()), midiNoteNumber), midiSourceID);
 }
 
-void MidiInputDevice::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& m)
+static std::atomic<MidiInputMessageFilter*>& incomingMessageFilter()
 {
+    static std::atomic<MidiInputMessageFilter*> filter { nullptr };
+    return filter;
+}
+
+void MidiInputDevice::setIncomingMessageFilter (MidiInputMessageFilter* f) noexcept
+{
+    incomingMessageFilter().store (f, std::memory_order_release);
+}
+
+bool MidiInputDevice::handleIncomingMidiMessageReportingConsumption (juce::MidiInput*, const juce::MidiMessage& m)
+{
+    // objekat 0052: the host may eat the message before anything else sees it.
+    if (auto* f = incomingMessageFilter().load (std::memory_order_acquire))
+        if (f->consumeIncoming (*this, m))
+            return true;
+
     const juce::ScopedValueSetter<bool> svs (eventReceivedFromDevice, true, false);
     handleIncomingMidiMessage (m, midiSourceID);
     keyboardState.processNextMidiEvent (m);
+    return false;
+}
+
+void MidiInputDevice::handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& m)
+{
+    handleIncomingMidiMessageReportingConsumption (source, m);
 }
 
 void MidiInputDevice::updateRetrospectiveBufferLength (double length)
