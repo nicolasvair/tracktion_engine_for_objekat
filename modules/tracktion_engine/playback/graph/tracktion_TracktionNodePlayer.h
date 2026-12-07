@@ -109,6 +109,12 @@ public:
         nodePlayer.clearNode();
     }
 
+    /** Frees the previous graph once the real-time thread has moved on to the current one. @see LockFreeMultiThreadedNodePlayer::releaseStaleGraph */
+    void releaseStaleGraph()
+    {
+        nodePlayer.releaseStaleGraph();
+    }
+
     /** Returns the current sample rate. */
     double getSampleRate() const
     {

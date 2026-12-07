@@ -27,6 +27,12 @@ public:
     void addMidiInputDeviceInstance (InputDevice&);
 
     void clearNodes();
+
+    /** Frees the playback graph that a rebuild replaced, once the audio thread is using the new one.
+        The graph's nodes own the audio file readers (descriptors), so a host that must let go of a file
+        (a volume about to be unmounted) calls this after rebuilding the graph. Message thread. (objekat 0054) */
+    void releaseStalePlaybackGraph();
+
     void createPlayAudioNodes (TimePosition startTime);
     void createPlayAudioNodesIfNeeded (TimePosition startTime);
     void reallocate();

@@ -148,6 +148,14 @@ public:
     /// continuous file whatever the loop does, and a loop can be started, moved or stopped while it records.
     virtual bool recordsThroughLoop()                                               { return false; }
 
+    /// objekat 0054. Return false to forbid memory-mapping this audio file: the cache then reads it
+    /// through the ordinary buffered reader (a file descriptor). A mapped file whose volume is
+    /// force-unmounted raises SIGBUS (KERN_MEMORY_ERROR) on the next touch of its pages - whichever
+    /// thread touches them, the cache's refresher included - where a read() on a descriptor only
+    /// fails. Called from whichever thread creates a reader (never the audio thread), under the
+    /// cache's file-list lock: keep it cheap and never block. Default true = the stock behaviour.
+    virtual bool canMemoryMapAudioFile (const juce::File&)                          { return true; }
+
     /// 0 = normal, 1 = high, 2 = realtime
     virtual void setProcessPriority (int /*level*/)                                 {}
 

@@ -214,6 +214,11 @@ struct EditPlaybackContext::NodePlaybackContext
         player.clearNode();
     }
 
+    void releaseStaleGraph()
+    {
+        player.releaseStaleGraph();
+    }
+
     int getLatencySamples() const
     {
         return latencySamples;
@@ -831,6 +836,12 @@ void EditPlaybackContext::clearNodes()
         nodePlaybackContext->clearNode();
         nodePlaybackContext->setNumThreads (0);
     }
+}
+
+void EditPlaybackContext::releaseStalePlaybackGraph()
+{
+    if (nodePlaybackContext)
+        nodePlaybackContext->releaseStaleGraph();
 }
 
 void EditPlaybackContext::createNode()

@@ -655,6 +655,13 @@ AudioFileCache::CachedFile* AudioFileCache::getOrCreateCachedFile (const AudioFi
         if (s->info.hashCode == f.getHash())
             return s;
 
+    // objekat 0054: the host may forbid mapping this file. It MUST be decided here, before a CachedFile
+    // exists: a CachedFile whose every open fails (@see createMemoryMappedReader) would stay in
+    // activeFiles and the clip would never play. Returning null sends createReader() to its own
+    // fallback (AudioFileUtils::createReaderFor + BufferingAudioReader), which holds a descriptor.
+    if (! engine.getEngineBehaviour().canMemoryMapAudioFile (f.getFile()))
+        return {};
+
     auto& manager = engine.getAudioFileFormatManager().memoryMappedFormatManager;
 
     for (auto af : manager)

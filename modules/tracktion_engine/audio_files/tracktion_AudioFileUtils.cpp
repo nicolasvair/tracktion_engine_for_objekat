@@ -39,6 +39,10 @@ juce::AudioFormatReader* AudioFileUtils::createReaderFindingFormat (Engine& engi
 
 juce::MemoryMappedAudioFormatReader* AudioFileUtils::createMemoryMappedReader (Engine& engine, const juce::File& file, juce::AudioFormat*& format)
 {
+    // objekat 0054: belt and braces for any caller other than AudioFileCache::getOrCreateCachedFile.
+    if (! engine.getEngineBehaviour().canMemoryMapAudioFile (file))
+        return {};
+
     auto& manager = engine.getAudioFileFormatManager().readFormatManager;
 
     for (auto af : manager)
@@ -58,6 +62,12 @@ juce::MemoryMappedAudioFormatReader* AudioFileUtils::createMemoryMappedReader (E
 
 std::unique_ptr<AudioFileUtils::MappedFileAndReader> AudioFileUtils::createMappedFileAndReaderFor (Engine& engine, const juce::File& file)
 {
+    // objekat 0054: this is the door the compressed formats (FLAC, MP3...) take into WaveNodeRealTime, through
+    // BufferedAudioFileManager. A null here makes get() answer null, and buildAudioReaderGraph() then falls
+    // back on AudioFileCache::createReader() - which, for the same file, takes the buffered (descriptor) path.
+    if (! engine.getEngineBehaviour().canMemoryMapAudioFile (file))
+        return {};
+
     if (auto mf = std::make_unique<juce::MemoryMappedFile> (file, juce::MemoryMappedFile::readOnly))
     {
         auto& fileFormatManager = engine.getAudioFileFormatManager();

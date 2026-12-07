@@ -68,6 +68,23 @@ public:
         pendingObject = &pendingObjectStorage;
     }
 
+    /** Frees the object that the real-time thread swapped OUT of use, if there is one (objekat 0054).
+
+        retainRealTime() swaps the pushed object with the one it replaces, so the replaced object
+        stays alive in the pending slot until the NEXT pushNonRealTime() (or clear()) assigns over
+        it. For a playback graph that means the previous graph - its nodes, and every file reader
+        they own - lingers, possibly for ever when nothing else is ever pushed. Call this from a
+        non-real-time thread once the new object is known to be in use. Does nothing while a pushed
+        object is still waiting to be picked up (it is not stale, it is the next one).
+    */
+    void releaseStaleNonRealTime()
+    {
+        std::scoped_lock sl (pushingObjectMutex);
+
+        if (pendingObject.load() == nullptr)
+            pendingObjectStorage = {};
+    }
+
     /** Retains the object for use in a real time thread.
         If a previous push call has finished, this will update and use the newly pushed object.
         If a clear call is in progress this will return nullptr.

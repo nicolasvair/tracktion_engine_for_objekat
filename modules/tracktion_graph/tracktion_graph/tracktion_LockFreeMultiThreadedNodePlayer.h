@@ -234,6 +234,16 @@ public:
     */
     void clearNode();
 
+    /** Frees the graph the real-time thread has swapped out for the current one (objekat 0054).
+        Without this the previous graph - and the audio file readers its nodes own - stays alive
+        until the next setNode(). Non-real-time thread only. Cheap; does nothing when there is
+        nothing stale.
+    */
+    void releaseStaleGraph()
+    {
+        preparedNodeObject.releaseStaleNonRealTime();
+    }
+
     /** Returns the current sample rate. */
     double getSampleRate() const
     {
