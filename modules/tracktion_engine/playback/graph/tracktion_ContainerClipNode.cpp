@@ -366,9 +366,11 @@ ObjAuxReturnNode::ObjAuxReturnNode (ProcessState& editProcessState,
                                     int referenceLatencyNumSamples,
                                     std::shared_ptr<BridgeBuild> bridgeBuild,
                                     std::vector<int> bridgeReaderIndices,
-                                    int declaredLatencyNumSamples)
+                                    int declaredLatencyNumSamples,
+                                    std::vector<std::shared_ptr<tracktion::graph::Node>> orderingInputs)
     : TracktionEngineNode (editProcessState),
       dependency (std::move (dependencyToUse)),
+      orderingNodes (std::move (orderingInputs)),
       senderPlugins (std::move (sendersToUse)),
       chainPlugins (std::move (auxChainPlugins)),
       auxRange (auxTimeRange),
@@ -418,7 +420,13 @@ tracktion::graph::NodeProperties ObjAuxReturnNode::getNodeProperties()
 std::vector<tracktion::graph::Node*> ObjAuxReturnNode::getDirectInputNodes()
 {
     // L'audio de cette entrée n'est PAS consommé — seule l'arête compte, pour l'ordre.
-    return { dependency.get() };
+    // Idem (patch 0053) pour les retours d'aux dont la chaîne envoie dans cet aux.
+    std::vector<tracktion::graph::Node*> inputs { dependency.get() };
+
+    for (auto& n : orderingNodes)
+        inputs.push_back (n.get());
+
+    return inputs;
 }
 
 void ObjAuxReturnNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationInfo& info)
@@ -528,7 +536,14 @@ void ObjAuxReturnNode::addTap (const juce::AudioBuffer<float>* tap, int tapNumSa
 
 bool ObjAuxReturnNode::isReadyToProcess()
 {
-    return dependency->hasProcessed();
+    if (! dependency->hasProcessed())
+        return false;
+
+    for (auto& n : orderingNodes)
+        if (! n->hasProcessed())
+            return false;
+
+    return true;
 }
 
 void ObjAuxReturnNode::process (ProcessContext& pc)

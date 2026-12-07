@@ -135,7 +135,12 @@ public:
                       // build the node is the legacy one, byte for byte. docs/plan_sends_rework.md §A.2.
                       std::shared_ptr<BridgeBuild> bridgeBuild = {},
                       std::vector<int> bridgeReaderIndices = {},
-                      int declaredLatencyNumSamples = 0);
+                      int declaredLatencyNumSamples = 0,
+                      // Patch 0053 — the aux returns of the SAME level whose chain holds a send that aims at
+                      // this aux (an aux sending to an aux). Like `dependency`, an ORDER edge only: their
+                      // audio is not consumed, but they must have run — their send tap writes the ring this
+                      // node's readers read. Empty (the usual case) = the node is the one of patch 0039.
+                      std::vector<std::shared_ptr<tracktion::graph::Node>> orderingInputs = {});
 
     //==============================================================================
     tracktion::graph::NodeProperties getNodeProperties() override;
@@ -163,6 +168,9 @@ private:
 
     //==============================================================================
     std::shared_ptr<tracktion::graph::Node> dependency;
+
+    // Patch 0053 — @see le constructeur.
+    std::vector<std::shared_ptr<tracktion::graph::Node>> orderingNodes;
 
     // Les Ptr tiennent les plugins en vie ; le vecteur parallèle évite un dynamic_cast par bloc.
     std::vector<Plugin::Ptr> senderPlugins;
