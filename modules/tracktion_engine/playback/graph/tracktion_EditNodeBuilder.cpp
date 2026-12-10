@@ -701,6 +701,13 @@ std::unique_ptr<tracktion::graph::Node> createNodeForAudioClip (AudioClipBase& c
                                                    params.forRendering ? nullptr : clip.getPlayhead());
             }
         }
+
+        // Patch local Objekat — 0055 : la courbe de vitesse du clip, portée par son état (donc par
+        // un clone de rendu). Sur les nœuds TEMPS seulement : les deux branches temps ci-dessus (proxy
+        // et lecture directe) ; un nœud calé sur le tempo l'ignore. @see ClipTimeWarp
+        if (auto* wave = dynamic_cast<WaveNodeRealTime*> (node.get()))
+            if (! clipTimeRangeToUse.isBeats())
+                wave->setTimeWarp (ClipTimeWarp::fromString (clip.state.getProperty ("objSpeedWarp").toString()));
     }
 
     // Plugins

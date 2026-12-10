@@ -31,6 +31,8 @@ using WarpMap = std::vector<WarpPoint>;
 //==============================================================================
 //==============================================================================
 /** An Node that plays back a wave file. */
+//==============================================================================
+
 class WaveNode final    : public tracktion::graph::Node,
                           public TracktionEngineNode
 {
@@ -208,6 +210,10 @@ public:
     */
     void setDynamicOffsetBeats (BeatDuration) override;
 
+    /** Patch local Objekat — 0055 : la courbe de vitesse du clip (@see ClipTimeWarp). À poser
+        AVANT prepareToPlay, juste après la construction ; nullptr = vitesse fixe. */
+    void setTimeWarp (std::shared_ptr<const ClipTimeWarp>);
+
     //==============================================================================
     graph::NodeProperties getNodeProperties() override;
     void prepareToPlay (const graph::PlaybackInitialisationInfo&) override;
@@ -244,6 +250,7 @@ private:
     ResamplerReader* resamplerReader = nullptr;
     PitchAdjustReader* pitchAdjustReader = nullptr;
     std::shared_ptr<SpeedFadeEditReader> editReader;
+    std::shared_ptr<const ClipTimeWarp> timeWarp;   // objekat 0055
     std::shared_ptr<std::vector<float>> channelState;
     std::shared_ptr<BeatDuration> dynamicOffsetBeats = std::make_shared<BeatDuration>();
 

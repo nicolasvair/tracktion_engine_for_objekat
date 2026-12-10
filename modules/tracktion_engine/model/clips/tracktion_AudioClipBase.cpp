@@ -2565,6 +2565,10 @@ void AudioClipBase::valueTreePropertyChanged (juce::ValueTree& tree, const juce:
         {
             changed();
         }
+        else if (id == juce::Identifier ("objSpeedWarp"))   // objekat 0055 : la courbe de vitesse
+        {
+            changed();
+        }
         else if (id == IDs::pan || id == IDs::mute
                  || id == IDs::autoCrossfade)
         {

@@ -1170,10 +1170,12 @@ class EditToClipTimeReader final    : public AudioReader
 public:
     EditToClipTimeReader (std::unique_ptr<TimeRangeReader> input,
                           TimeRange sourceTimeRange, TimeDuration offsetTime,
-                          double speedRatioToUse)
+                          double speedRatioToUse,
+                          std::shared_ptr<const ClipTimeWarp> warpToUse = {})
         : source (std::move (input)),
           clipPosition (sourceTimeRange), offset (offsetTime),
-          speedRatio (speedRatioToUse)
+          speedRatio (speedRatioToUse),
+          timeWarp (std::move (warpToUse))
     {
     }
 
@@ -1186,6 +1188,18 @@ public:
         const auto clipStartOffset = toDuration (clipPosition.getStart());
         TimeRange tr ((editTimeRange.getStart() - clipStartOffset) * speedRatio,
                       (editTimeRange.getEnd() - clipStartOffset) * speedRatio);
+
+        // Patch local Objekat — 0055 : sous une courbe de vitesse, le temps source est
+        // l'INTÉGRALE de la vitesse et non le temps-clip × une constante. La vitesse du bloc en
+        // découle d'elle-même (TimeRangeReader : longueur source / longueur edit).
+        if (timeWarp != nullptr)
+        {
+            const auto a = (editTimeRange.getStart() - clipStartOffset).inSeconds();
+            const auto b = (editTimeRange.getEnd()   - clipStartOffset).inSeconds();
+            tr = TimeRange (TimePosition::fromSeconds (timeWarp->sourceAt (a) * speedRatio),
+                            TimePosition::fromSeconds (timeWarp->sourceAt (b) * speedRatio));
+        }
+
         tr = tr + (offset * speedRatio);
         const auto readOk = source->read (tr, destBuffer, editDuration, isContiguous, playbackSpeedRatio);
 
@@ -1233,6 +1247,7 @@ public:
     const TimeRange clipPosition;
     const TimeDuration offset;
     const double speedRatio;
+    const std::shared_ptr<const ClipTimeWarp> timeWarp;   // objekat 0055
 };
 
 
@@ -1957,6 +1972,17 @@ WaveNodeRealTime::WaveNodeRealTime (const AudioFile& af,
     hash_combine (stateHash, pitchChangeSemitones);
 }
 
+void WaveNodeRealTime::setTimeWarp (std::shared_ptr<const ClipTimeWarp> w)
+{
+    // Patch local Objekat — 0055. Sur un nœud TEMPS seulement (un clip calé sur le tempo n'a pas
+    // de vitesse varispeed, @see EditToClipBeatReader) ; entre dans le stateHash, donc une
+    // courbe changée n'adopte pas l'état d'un lecteur bâti sur l'ancienne.
+    timeWarp = std::move (w);
+
+    if (timeWarp != nullptr)
+        hash_combine (stateHash, timeWarp->hash);
+}
+
 WaveNodeRealTime::WaveNodeRealTime (BeatConfig c)
     : TracktionEngineNode (c.processState),
       editPositionBeats (c.editTime),
@@ -2267,7 +2293,7 @@ bool WaveNodeRealTime::buildAudioReaderGraph()
     }
     else
     {
-        auto editToClipTimeReader = std::make_unique<EditToClipTimeReader> (std::move (timeRangeReader), editPositionTime, offsetTime, speedRatio);
+        auto editToClipTimeReader = std::make_unique<EditToClipTimeReader> (std::move (timeRangeReader), editPositionTime, offsetTime, speedRatio, timeWarp);
         basicEditReader = std::make_unique<EditReader> (nullptr, std::move (editToClipTimeReader));
     }
 
@@ -2361,6 +2387,10 @@ void WaveNodeRealTime::processSection (ProcessContext& pc)
         if (editReader->isTimeBased())
         {
             auto fileTime = (sectionEditTime.getStart() - toDuration (editPositionTime.getStart()) + offsetTime) * speedRatio;
+
+            if (timeWarp != nullptr)   // objekat 0055 : même correspondance que le lecteur
+                fileTime = TimePosition::fromSeconds ((timeWarp->sourceAt ((sectionEditTime.getStart() - editPositionTime.getStart()).inSeconds())
+                                                       + offsetTime.inSeconds()) * speedRatio);
 
             if (! loopSectionTime.isEmpty() && fileTime >= loopSectionTime.getStart())
             {

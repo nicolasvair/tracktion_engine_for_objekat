@@ -632,6 +632,7 @@ namespace tracktion::inline engine
 
 #include "model/clips/tracktion_WarpTimeManager.h"
 #include "model/clips/tracktion_ArrangerClip.h"
+#include "playback/graph/tracktion_ClipTimeWarp.h"   // objekat 0055
 #include "model/clips/tracktion_AudioClipBase.h"
 #include "model/clips/tracktion_ChordClip.h"
 #include "model/clips/tracktion_ClipEffects.h"
