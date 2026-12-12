@@ -549,7 +549,13 @@ struct Edit::MirroredPluginUpdateTimer  : private juce::Timer
 
     void pluginChanged (Plugin& p)
     {
-        changedPlugins.addIfNotAlreadyThere (&p);
+        // OBJEKAT 0056: membership by item ID in a hash set, not a linear search of the list.
+        // Every property write of every plugin lands here, and the list grows by one plugin per
+        // object loaded or pasted: quadratic over a load. The ID, not the address, so that a plugin
+        // created where a deleted one lived is still queued.
+        if (queuedIDs.insert (p.itemID).second)
+            changedPlugins.add (&p);
+
         startTimer (500);
     }
 
@@ -559,16 +565,31 @@ struct Edit::MirroredPluginUpdateTimer  : private juce::Timer
         {
             stopTimer();
 
-            for (auto& changed : changedPlugins)
-                if (auto p = changed.get())
-                    edit.sendMirrorUpdateToAllPlugins (*p);
+            // OBJEKAT 0056: a mirror update can only reach a plugin that mirrors another one.
+            // With none in the Edit, broadcasting was (changed plugins × plugins of the Edit)
+            // comparisons for nothing.
+            if (anyPluginIsMirrored())
+                for (auto& changed : changedPlugins)
+                    if (auto p = changed.get())
+                        edit.sendMirrorUpdateToAllPlugins (*p);
 
             changedPlugins.clear();
+            queuedIDs.clear();
         }
+    }
+
+    bool anyPluginIsMirrored() const
+    {
+        for (auto p : getAllPlugins (edit, true))
+            if (p->getMirroredPlugin() != nullptr)
+                return true;
+
+        return false;
     }
 
     Edit& edit;
     juce::Array<SafeSelectable<Plugin>> changedPlugins;
+    std::unordered_set<EditItemID> queuedIDs;
 };
 
 //==============================================================================
