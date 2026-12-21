@@ -95,7 +95,10 @@ void ContainerClip::setLoopDefaults()
 
 void ContainerClip::setLoopRangeBeats (BeatRange newRangeBeats)
 {
-    const auto newStartBeat  = juce::jmax (0_bp, newRangeBeats.getStart());
+    // objekat 0058 — no floor at 0: a container's local time may be negative (a looping group
+    // pulled below the timeline's start keeps its pattern where it was, IN included).
+    // @see Clip::setPositionAllowingNegativeTime
+    const auto newStartBeat  = newRangeBeats.getStart();
     const auto newLengthBeat = juce::jmax (0_bd, newRangeBeats.getLength());
 
     if (loopStartBeats != newStartBeat || loopLengthBeats != newLengthBeat)

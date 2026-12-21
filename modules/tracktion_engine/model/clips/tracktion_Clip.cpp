@@ -376,6 +376,19 @@ void Clip::setPosition (ClipPosition newPosition)
     offset = newPosition.offset;
 }
 
+// objekat 0058 — @see the declaration.
+void Clip::setPositionAllowingNegativeTime (ClipPosition newPosition)
+{
+    const auto maxEnd = Edit::getMaximumEditEnd();
+    const auto start = juce::jmin (maxEnd, newPosition.time.getStart());
+    newPosition.time = { start,
+                         juce::jlimit (start, maxEnd, newPosition.time.getEnd()) };
+
+    clipStart = newPosition.time.getStart();
+    length = newPosition.time.getLength();
+    offset = newPosition.offset;
+}
+
 void Clip::setStart (TimePosition newStart, bool preserveSync, bool keepLength)
 {
     auto pos = getPosition();
@@ -406,14 +419,30 @@ void Clip::setEnd (TimePosition newEnd, bool preserveSync)
         pos.offset = pos.offset - delta;
 
     pos.time = pos.time.withEnd (pos.time.getEnd() + delta);
-    setPosition (pos);
+
+    // objekat 0058 — a start already below zero (only setPositionAllowingNegativeTime puts one
+    // there) is kept: setPosition would floor it and move the clip.
+    if (pos.time.getStart() < 0_tp)
+    {
+        pos.offset = juce::jmax (0_td, pos.offset);
+        setPositionAllowingNegativeTime (pos);
+    }
+    else
+    {
+        setPosition (pos);
+    }
 }
 
 void Clip::setOffset (TimeDuration newOffset)
 {
     auto pos = getPosition();
     pos.offset = juce::jmax (0_td, newOffset);
-    setPosition (pos);
+
+    // objekat 0058 — same as setEnd: keep a start already below zero.
+    if (pos.time.getStart() < 0_tp)
+        setPositionAllowingNegativeTime (pos);
+    else
+        setPosition (pos);
 }
 
 // Patch local Objekat — @see Clip::getPluginLatencySeconds pour le détail.

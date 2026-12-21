@@ -1092,7 +1092,12 @@ void AudioClipBase::setLoopRange (TimeRange newRange)
             // limits the number of times longer than the source file length the loop length can be
             const double maxMultiplesOfSourceLengthForLooping = 50.0;
 
-            auto newStart  = juce::jlimit (0_tp, toPosition (sourceLen) / getSpeedRatio(), newRange.getStart());
+            // objekat 0058 — a container's loop lives in its LOCAL time, which may be negative
+            // (@see Clip::setPositionAllowingNegativeTime): no floor at 0 there.
+            const bool negativeTimeAllowed = dynamic_cast<ContainerClip*> (this) != nullptr;
+            auto newStart  = negativeTimeAllowed
+                               ? juce::jmin (toPosition (sourceLen) / getSpeedRatio(), newRange.getStart())
+                               : juce::jlimit (0_tp, toPosition (sourceLen) / getSpeedRatio(), newRange.getStart());
             auto newLength = juce::jlimit (0_td, sourceLen * maxMultiplesOfSourceLengthForLooping / getSpeedRatio(), newRange.getLength());
 
             if (loopStart != newStart || loopLength != newLength)

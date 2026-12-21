@@ -300,6 +300,14 @@ public:
     /** Sets the position of the clip. */
     void setPosition (ClipPosition newPosition);
 
+    /** objekat 0058 — like setPosition, but the start and the offset may be NEGATIVE.
+        Only for a clip living inside a ContainerClip: there the time is the container's local
+        time, which a looping container reads below zero when its pattern hangs before the
+        timeline's start. setPosition floors both at 0 (and keeps the end), which moved such
+        a child's matter and lost what the pattern repeats.
+    */
+    void setPositionAllowingNegativeTime (ClipPosition newPosition);
+
     /** Sets the start time of the clip.
         @param newStart     The start time in seconds
         @param preserveSync Whether the source material position should be kept static in relation to the Edit's timeline.
