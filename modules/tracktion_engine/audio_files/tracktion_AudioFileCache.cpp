@@ -1006,6 +1006,19 @@ bool AudioFileCache::Reader::readSamples (int* const* destSamples, int numDestCh
     }
     else if (loopLength > 1)
     {
+        // objekat 0057 : une position hors de la boucle n'a jamais été repliée — c'est la position
+        // brute de départ (0) quand le premier bloc demande exactement la position du lecteur et que
+        // personne n'appelle setReadPosition. On la replie comme setReadPosition l'aurait fait
+        // (IN + pos mod L), sinon le fichier se lisait linéairement depuis 0, tête comprise.
+        {
+            const auto rp = readPos.load();
+            const auto ls = loopStart.load();
+            const auto ll = loopLength.load();
+
+            if (rp < ls || rp >= ls + ll)
+                readPos = ls + juce::negativeAwareModulo (rp, ll);
+        }
+
         while (numSamples > 0)
         {
             jassert (juce::isPositiveAndBelow (readPos.load() - loopStart.load(), loopLength.load()));

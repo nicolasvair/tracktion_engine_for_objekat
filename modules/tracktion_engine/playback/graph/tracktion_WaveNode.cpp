@@ -205,8 +205,13 @@ public:
 
         auto readPos = source->getPosition();
 
-        if (readPos >= loopStart + loopLength)
-            readPos -= loopLength;
+        if (readPos == loopStart + loopLength)  // le bloc précédent s'est arrêté pile sur OUT
+            readPos = loopStart;
+
+        // objekat 0057 : même règle que setPosition — une position jamais repliée (la position de
+        // départ, quand aucun setPosition n'a eu lieu) se replie en IN + pos mod L.
+        if (readPos < loopStart || readPos >= loopStart + loopLength)
+            readPos = loopStart + juce::negativeAwareModulo (readPos, loopLength);
 
         int numSamplesToDo = (int) numFrames;
         SampleCount startOffsetInDestBuffer = 0;
