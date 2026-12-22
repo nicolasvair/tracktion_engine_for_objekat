@@ -86,6 +86,43 @@ public:
     /** @see isObjAuxBus */
     void setObjAuxBus (bool shouldBeAuxBus)                     { objAuxBus = shouldBeAuxBus; }
 
+    //==============================================================================
+    /** Objekat 0059 — LIVE INPUTS played through this container's own chain (monitoring a group).
+
+        The devices named here (InputDevice::getDeviceID) are summed with the container's content,
+        IN FRONT of its plugins, for as long as the playhead is inside the container — playing or
+        stopped. Nothing is targeted and no monitor mode is read: whatever else listens to those
+        devices is left alone.
+
+        Runtime only: never in the ValueTree, so not saved, not undone, absent from a render's copy.
+        The setter does not rebuild the graph: call Edit::restartPlayback() after it.
+        @see ObjLiveInputNode
+    */
+    void setObjLiveInputs (const juce::StringArray& deviceIDs);
+
+    /** @see setObjLiveInputs */
+    const juce::StringArray& getObjLiveInputs() const           { return objLiveInputs; }
+
+    /** True if this container, or one inside it, plays live inputs. */
+    bool playsObjLiveInputs() const;
+
+    /** The notes the live inputs hold in the chain. It outlives the graphs, so that switching the
+        monitoring off (or to another device) can end them. */
+    struct ObjLiveState
+    {
+        static constexpr int numSlots = 16 * 128;
+        std::array<uint32_t, numSlots> heldNotes {};    // 0 = not held, otherwise the MPE source id + 1
+        int numHeldNotes = 0;
+        int playedGeneration = 0;                       // the generation the last block was played for
+        int64_t nextReferenceSample = std::numeric_limits<int64_t>::min();
+    };
+
+    /** Null until the first setObjLiveInputs. Audio thread only, past the graph's construction. */
+    std::shared_ptr<ObjLiveState> getObjLiveState() const       { return objLiveState; }
+
+    /** Moves on each change of the devices. */
+    int getObjLiveGeneration() const                            { return objLiveGeneration; }
+
     /** @internal */
     void setLoopDefaults() override;
     /** @internal */
@@ -103,6 +140,11 @@ private:
 
     // Patch local Objekat — @see isObjAuxBus
     juce::CachedValue<bool> objAuxBus;
+
+    // Objekat 0059 — @see setObjLiveInputs
+    juce::StringArray objLiveInputs;
+    std::shared_ptr<ObjLiveState> objLiveState;
+    int objLiveGeneration = 0;
 
     void clipCreated (Clip&) override;
     void clipAddedOrRemoved() override;

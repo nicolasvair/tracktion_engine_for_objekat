@@ -82,6 +82,50 @@ private:
 
 //==============================================================================
 //==============================================================================
+/** Objekat 0059 — adds LIVE INPUTS to a container's content, in front of the container's plugins.
+
+    Heard only while the playhead is inside the container's window, playing or stopped: the gate is
+    here, on the block, and the CombiningNode above does not call us outside anyway.
+
+    MIDI: the instrument around us is only called inside the window, so a key still held when the head
+    leaves would never get its note-off (the trap of 0049). The notes are therefore followed and
+    ended: in the last block of the window (unless the transport's loop goes straight back inside: looping
+    a group keeps the keys that are down), on the first block after a gap in the processing, and when
+    the devices changed. The state belongs to the ContainerClip and outlives the graphs.
+
+    The content's latency is declared and the live is NOT delayed to match it: a live input has no
+    place on the timeline to be aligned with, and less delay is better.
+    @see ContainerClip::setObjLiveInputs
+*/
+class ObjLiveInputNode final : public tracktion::graph::Node,
+                               public TracktionEngineNode
+{
+public:
+    ObjLiveInputNode (ProcessState&, EditItemID containerClipID, BeatRange clipPosition, TimeRange clipTime,
+                      std::unique_ptr<Node> content, std::vector<std::unique_ptr<Node>> liveInputs,
+                      std::shared_ptr<ContainerClip::ObjLiveState>, int generation);
+
+    tracktion::graph::NodeProperties getNodeProperties() override;
+    std::vector<Node*> getDirectInputNodes() override;
+    bool isReadyToProcess() override;
+    void process (ProcessContext&) override;
+
+private:
+    const EditItemID containerClipID;
+    const BeatRange clipPosition;
+    const TimeRange clipTime;
+    const std::unique_ptr<Node> content;
+    const std::vector<std::unique_ptr<Node>> lives;
+    const std::shared_ptr<ContainerClip::ObjLiveState> state;
+    const int generation;
+
+    void playNote (const MidiMessageWithSource&, MidiMessageArray&);
+    void releaseHeldNotes (MidiMessageArray&, double timeInBlock);
+    bool loopsBackInside();
+};
+
+//==============================================================================
+//==============================================================================
 /** Patch local Objekat — source d'un BUS D'AUX interne à un ContainerClip.
 
     Émet la somme des envois (`ContainerAuxSend`) qui visent l'aux, puis la chaîne de FX de

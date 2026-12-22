@@ -197,6 +197,7 @@ struct CombiningNode::TimedNode
     }
 
     const BeatRange time;
+    bool reachedOnStart = false;    // Objekat 0059 — @see addInput. Set at construction only.
 
 private:
     const std::unique_ptr<Node> node;
@@ -241,13 +242,13 @@ CombiningNode::CombiningNode (EditItemID id, ProcessState& ps)
 
 CombiningNode::~CombiningNode() {}
 
-void CombiningNode::addInput (std::unique_ptr<Node> input, TimeRange time, bool ignoreLatency)
+void CombiningNode::addInput (std::unique_ptr<Node> input, TimeRange time, bool ignoreLatency, bool reachedOnStart)
 {
     jassert (time.getEnd() <= Edit::getMaximumEditEnd());
-    addInput (std::move (input), toBeats (*getProcessState().getTempoSequence(), time), ignoreLatency);
+    addInput (std::move (input), toBeats (*getProcessState().getTempoSequence(), time), ignoreLatency, reachedOnStart);
 }
 
-void CombiningNode::addInput (std::unique_ptr<Node> input, BeatRange beatRange, bool ignoreLatency)
+void CombiningNode::addInput (std::unique_ptr<Node> input, BeatRange beatRange, bool ignoreLatency, bool reachedOnStart)
 {
     assert (input != nullptr);
 
@@ -284,6 +285,7 @@ void CombiningNode::addInput (std::unique_ptr<Node> input, BeatRange beatRange, 
 
     beatRange = BeatRange (beatRange.getStart(), beatRange.getLength() + combining_node_utils::decayTimeAllowance);
     auto tan = inputs.insert (i, new TimedNode (std::move (input), beatRange));
+    tan->reachedOnStart = reachedOnStart;
 
     // add the node to any groups it's near to.
     const auto& ts = *getProcessState().getTempoSequence();
@@ -427,8 +429,12 @@ void CombiningNode::process (ProcessContext& pc)
         {
             if (tan->time.getEnd() > editBeats.getStart())
             {
-                if (tan->time.getStart() >= editBeats.getEnd())
+                if (! combining_node_utils::startsBeforeEndOf (editBeats, tan->time.getStart()))
                     break;
+
+                // Within the tolerance only: for the inputs that asked for it (not a break, one may follow)
+                if (tan->time.getStart() >= editBeats.getEnd() && ! tan->reachedOnStart)
+                    continue;
 
                 // Clear the allocated storage
                 tempAudioBuffer.clear();
@@ -462,8 +468,12 @@ void CombiningNode::prefetchGroup (juce::Range<int64_t> referenceSampleRange, Ti
         {
             if (tan->time.getEnd() > editBeats.getStart())
             {
-                if (tan->time.getStart() >= editBeats.getEnd())
+                if (! combining_node_utils::startsBeforeEndOf (editBeats, tan->time.getStart()))
                     break;
+
+                // Within the tolerance only: for the inputs that asked for it (not a break, one may follow)
+                if (tan->time.getStart() >= editBeats.getEnd() && ! tan->reachedOnStart)
+                    continue;
 
                 tan->prefetchBlock (referenceSampleRange);
             }

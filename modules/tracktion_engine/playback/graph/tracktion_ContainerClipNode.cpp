@@ -171,7 +171,12 @@ void ContainerClipNode::process (ProcessContext& pc)
     const auto activeSampleRange = clipSampleRange.withStart (clipSampleRange.getStart() - pluginLatencyNumSamples)
                                                   .withEnd (clipSampleRange.getEnd() + 2 * pluginLatencyNumSamples);
 
-    if (sectionEditSampleRange.getEnd() <= activeSampleRange.getStart()
+    // Objekat 0059 — stopped, the block has no length: a head standing ON the start is inside
+    // (one sample of tolerance, @see combining_node_utils::startsBeforeEndOf).
+    const auto sectionEnd = sectionEditSampleRange.isEmpty() ? sectionEditSampleRange.getStart() + 2
+                                                             : sectionEditSampleRange.getEnd();
+
+    if (sectionEnd <= activeSampleRange.getStart()
         || sectionEditSampleRange.getStart() >= activeSampleRange.getEnd())
        return;
 
@@ -352,6 +357,210 @@ void ContainerClipNode::releaseAllHeldNotes (MidiMessageArray& midi, double time
     }
 
     numHeldNotes = 0;
+}
+
+//==============================================================================
+//==============================================================================
+// Objekat 0059
+ObjLiveInputNode::ObjLiveInputNode (ProcessState& ps, EditItemID clipID, BeatRange position, TimeRange time,
+                                    std::unique_ptr<Node> contentNode,
+                                    std::vector<std::unique_ptr<Node>> liveInputs,
+                                    std::shared_ptr<ContainerClip::ObjLiveState> liveState,
+                                    int generationToUse)
+    : TracktionEngineNode (ps),
+      containerClipID (clipID),
+      clipPosition (position),
+      clipTime (time),
+      content (std::move (contentNode)),
+      lives (std::move (liveInputs)),
+      state (std::move (liveState)),
+      generation (generationToUse)
+{
+    assert (content && state);
+    setOptimisations ({ tracktion::graph::ClearBuffers::no,
+                        tracktion::graph::AllocateAudioBuffer::yes });
+}
+
+tracktion::graph::NodeProperties ObjLiveInputNode::getNodeProperties()
+{
+    auto props = content->getNodeProperties();
+
+    for (auto& l : lives)
+    {
+        const auto p = l->getNodeProperties();
+        props.hasAudio |= p.hasAudio;
+        props.hasMidi |= p.hasMidi;
+        props.numberOfChannels = std::max (props.numberOfChannels, p.numberOfChannels);
+    }
+
+    // The ones we may still have to end
+    props.hasMidi = true;
+    props.nodeID = 0;
+    hash_combine (props.nodeID, (size_t) 0x0B7A0059);
+    hash_combine (props.nodeID, containerClipID.getRawID());
+
+    return props;
+}
+
+std::vector<tracktion::graph::Node*> ObjLiveInputNode::getDirectInputNodes()
+{
+    std::vector<Node*> nodes { content.get() };
+
+    for (auto& l : lives)
+        nodes.push_back (l.get());
+
+    return nodes;
+}
+
+bool ObjLiveInputNode::isReadyToProcess()
+{
+    for (auto& l : lives)
+        if (! l->hasProcessed())
+            return false;
+
+    return content->hasProcessed();
+}
+
+void ObjLiveInputNode::process (ProcessContext& pc)
+{
+    auto& destAudio = pc.buffers.audio;
+    auto& destMidi = pc.buffers.midi;
+    destAudio.clear();
+    destMidi.clear();
+
+    // A narrower source fills the channels it lacks with its last one (a mono input is heard in the middle).
+    auto addWidening = [&destAudio] (choc::buffer::ChannelArrayView<float> source,
+                                     choc::buffer::FrameCount start, choc::buffer::FrameCount end)
+    {
+        const auto numSource = source.getNumChannels();
+
+        if (numSource == 0 || end <= start)
+            return;
+
+        for (choc::buffer::ChannelCount c = 0; c < destAudio.getNumChannels(); ++c)
+            add (destAudio.getChannel (c).getFrameRange ({ start, end }),
+                 source.getChannel (std::min (c, numSource - 1)).getFrameRange ({ start, end }));
+    };
+
+    const auto contentOutput = content->getProcessedOutput();
+    addWidening (contentOutput.audio, 0, std::min (destAudio.getNumFrames(), contentOutput.audio.getNumFrames()));
+    destMidi.mergeFrom (contentOutput.midi);
+
+    // The notes held before something changed under them: a stretch we were not called for (the head was
+    // out of the window), other devices, the monitoring switched off.
+    if (state->playedGeneration != generation
+        || state->nextReferenceSample != pc.referenceSampleRange.getStart())
+        releaseHeldNotes (destMidi, 0.0);
+    else if (getPlayHeadState().didPlayheadJump())
+        releaseHeldNotes (destMidi, 0.0);       // the plugins flush on a jump, this one must forget too
+
+    state->playedGeneration = generation;
+    state->nextReferenceSample = pc.referenceSampleRange.getEnd();
+
+    if (lives.empty())
+        return;
+
+    // The part of the block inside the window. Stopped, the block has no length on the timeline: it is in
+    // or out as a whole (one sample of tolerance before the start: the head stands on a whole sample).
+    const auto numFrames = destAudio.getNumFrames() > 0 ? destAudio.getNumFrames()
+                                                         : (choc::buffer::FrameCount) pc.numSamples;
+    const auto beats = getEditBeatRange();
+    choc::buffer::FrameCount start = 0, end = numFrames;
+    bool leaves = false;
+
+    if (beats.isEmpty())
+    {
+        if (beats.getStart() + combining_node_utils::stoppedTolerance <= clipPosition.getStart()
+            || beats.getStart() >= clipPosition.getEnd())
+            end = 0;
+    }
+    else
+    {
+        const auto toFrame = [&] (BeatPosition b)
+        {
+            const auto proportion = (b - beats.getStart()).inBeats() / beats.getLength().inBeats();
+            return (choc::buffer::FrameCount) juce::jlimit (0.0, (double) numFrames, std::round (proportion * numFrames));
+        };
+
+        start = toFrame (clipPosition.getStart());
+        end = toFrame (clipPosition.getEnd());
+        leaves = beats.getEnd() >= clipPosition.getEnd() && ! loopsBackInside();
+    }
+
+    const auto startSeconds = start / getSampleRate();
+    const auto endSeconds = end / getSampleRate();
+
+    for (auto& l : lives)
+    {
+        const auto output = l->getProcessedOutput();
+        addWidening (output.audio, start, std::min (end, output.audio.getNumFrames()));
+
+        for (const auto& m : output.midi)
+            if (end > start && m.getTimeStamp() >= startSeconds && m.getTimeStamp() < endSeconds)
+                playNote (m, destMidi);
+    }
+
+    if (leaves || end <= start)
+        releaseHeldNotes (destMidi, std::max (0.0, endSeconds - 1.0 / getSampleRate()));
+
+    destMidi.sortByTimestamp();
+}
+
+bool ObjLiveInputNode::loopsBackInside()
+{
+    if (! getPlayHeadState().isLastBlockOfLoop())
+        return false;
+
+    const auto loopStart = getPlayHead().getLoopRange().getStart();
+    const auto window = toSamples (clipTime, getSampleRate());
+
+    return loopStart >= window.getStart() - 1 && loopStart < window.getEnd();
+}
+
+void ObjLiveInputNode::playNote (const MidiMessageWithSource& m, MidiMessageArray& dest)
+{
+    if (m.isNoteOnOrOff())
+    {
+        const auto slot = (size_t) ((m.getChannel() - 1) * 128 + m.getNoteNumber());
+
+        if (slot < state->heldNotes.size())
+        {
+            const bool wasHeld = state->heldNotes[slot] != 0;
+
+            if (m.isNoteOn())
+            {
+                state->heldNotes[slot] = m.mpeSourceID + 1u;
+                state->numHeldNotes += wasHeld ? 0 : 1;
+            }
+            else
+            {
+                // The release of a key pressed out of the window: nothing was started, and the same
+                // note may be sounding from the content.
+                if (! wasHeld)
+                    return;
+
+                state->heldNotes[slot] = 0;
+                --(state->numHeldNotes);
+            }
+        }
+    }
+
+    dest.add (m);
+}
+
+void ObjLiveInputNode::releaseHeldNotes (MidiMessageArray& dest, double timeInBlock)
+{
+    if (state->numHeldNotes == 0)
+        return;
+
+    for (size_t slot = 0; slot < state->heldNotes.size(); ++slot)
+    {
+        if (const auto source = std::exchange (state->heldNotes[slot], 0u); source != 0)
+            dest.addMidiMessage (juce::MidiMessage::noteOff ((int) (slot / 128) + 1, (int) (slot % 128)),
+                                 timeInBlock, source - 1u);
+    }
+
+    state->numHeldNotes = 0;
 }
 
 //==============================================================================

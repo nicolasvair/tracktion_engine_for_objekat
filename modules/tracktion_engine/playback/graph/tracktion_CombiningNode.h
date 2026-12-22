@@ -10,6 +10,21 @@
 
 namespace tracktion::inline engine {
 
+namespace combining_node_utils
+{
+    // Objekat 0059 — STOPPED, the block has no length on the timeline, and a head standing exactly on the
+    // start of an input is outside it (one sample further it is inside). For an input added with
+    // `reachedOnStart` it is inside. The head stands on a whole sample, possibly the one just before a
+    // start that falls between two: hence the tolerance, about one sample.
+    static constexpr BeatDuration stoppedTolerance { BeatDuration::fromBeats (0.0002) };
+
+    /** True if something starting at `start` is reached by the block, the tolerance included. */
+    inline bool startsBeforeEndOf (BeatRange block, BeatPosition start) noexcept
+    {
+        return start < (block.isEmpty() ? block.getEnd() + stoppedTolerance : block.getEnd());
+    }
+}
+
 /** An Node that mixes a sequence of clips of other nodes.
 
     This node takes a set of input Nodes with associated start + end times,
@@ -33,8 +48,11 @@ public:
         time of 0 is equal to its (start + offset) relative to the combiner node's start.
 
         Any nodes passed-in will be deleted by this node when required.
+
+        Objekat 0059 — `reachedOnStart`: the input also runs while the transport is stopped exactly on
+        its start. For what is heard while stopped (live inputs); every other input keeps the strict edge.
     */
-    void addInput (std::unique_ptr<Node>, TimeRange, bool ignoreLatency = false);
+    void addInput (std::unique_ptr<Node>, TimeRange, bool ignoreLatency = false, bool reachedOnStart = false);
 
     /** Adds an input node to be played at a given beat range.
 
@@ -43,7 +61,7 @@ public:
 
         Any nodes passed-in will be deleted by this node when required.
     */
-    void addInput (std::unique_ptr<Node>, BeatRange, bool ignoreLatency = false);
+    void addInput (std::unique_ptr<Node>, BeatRange, bool ignoreLatency = false, bool reachedOnStart = false);
 
     /** Returns the number of inputs added. */
     int getNumInputs() const;

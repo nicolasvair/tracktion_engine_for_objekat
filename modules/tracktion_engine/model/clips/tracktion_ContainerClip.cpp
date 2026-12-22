@@ -78,6 +78,32 @@ HashCode ContainerClip::getHash() const
     return static_cast<HashCode> (hash);
 }
 
+// Objekat 0059
+bool ContainerClip::playsObjLiveInputs() const
+{
+    if (! objLiveInputs.isEmpty())
+        return true;
+
+    for (auto c : getClips())
+        if (auto container = dynamic_cast<ContainerClip*> (c))
+            if (container->playsObjLiveInputs())
+                return true;
+
+    return false;
+}
+
+void ContainerClip::setObjLiveInputs (const juce::StringArray& deviceIDs)
+{
+    if (objLiveInputs == deviceIDs)
+        return;
+
+    objLiveInputs = deviceIDs;
+    ++objLiveGeneration;
+
+    if (objLiveState == nullptr)
+        objLiveState = std::make_shared<ObjLiveState>();
+}
+
 void ContainerClip::setLoopDefaults()
 {
     auto& ts = edit.tempoSequence;

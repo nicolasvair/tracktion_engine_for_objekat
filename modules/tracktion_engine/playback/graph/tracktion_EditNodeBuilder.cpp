@@ -1214,7 +1214,12 @@ std::unique_ptr<tracktion::graph::Node> createNodeForContainerClip (ContainerCli
     const bool auxOnlyWithBridgeSends = clips.isEmpty() && params.bridgeBuild != nullptr
                                          && params.includePlugins && anyAuxHasBridgeSends (auxClips);
 
-    if (clips.isEmpty() && ! auxOnlyWithBridgeSends)
+    // Objekat 0059 — a container that plays live inputs needs a content even when it is empty. Once it has
+    // played some, the node stays (without them) to end the notes they held. Never in a render.
+    const auto liveState = params.forRendering ? nullptr : clip.getObjLiveState();
+    const bool silentContent = auxOnlyWithBridgeSends || (clips.isEmpty() && liveState != nullptr);
+
+    if (clips.isEmpty() && ! silentContent)
         return {};
 
    #if USE_DYNAMIC_OFFSET_CONTAINER_CLIP
@@ -1273,7 +1278,7 @@ std::unique_ptr<tracktion::graph::Node> createNodeForContainerClip (ContainerCli
     // @see docs/plan_sidechain.md §5.5, §5.6
     auto contentNode = [&]() -> std::unique_ptr<Node>
     {
-        if (auxOnlyWithBridgeSends)
+        if (silentContent)
             return std::make_unique<tracktion::graph::SilentNode> (2);
 
         std::map<int, juce::Array<Clip*>> clipsByRank;
@@ -1317,6 +1322,23 @@ std::unique_ptr<tracktion::graph::Node> createNodeForContainerClip (ContainerCli
                                                                params),
                                              pluginLatencyNumSamples);
    #endif
+
+    // Objekat 0059 — the live inputs, in front of the container's plugins. @see ObjLiveInputNode
+    if (liveState != nullptr)
+    {
+        std::vector<std::unique_ptr<Node>> lives;
+
+        if (auto context = clip.edit.getCurrentPlaybackContext())
+            for (auto in : context->getAllInputs())
+                if (clip.getObjLiveInputs().contains (in->getInputDevice().getDeviceID()))
+                    if (auto live = createLiveInputNodeForDevice (*in, params.processState.playHeadState, params, clip.itemID))
+                        lives.push_back (std::move (live));
+
+        node = makeNode<ObjLiveInputNode> (params.processState, clip.itemID,
+                                           BeatRange (clip.getStartBeat(), clip.getEndBeat()), clip.getPosition().time,
+                                           std::move (node), std::move (lives),
+                                           liveState, clip.getObjLiveGeneration());
+    }
 
     // Plugins
     if (params.includePlugins)
@@ -1506,7 +1528,13 @@ std::unique_ptr<tracktion::graph::Node> createNodeForClips (EditItemID trackID, 
     auto combiner = std::make_unique<CombiningNode> (trackID, params.processState);
 
     for (auto& e : clipEntries)
-        combiner->addInput (std::move (e.node), e.timeRange, e.ignoreLatency);
+    {
+        // Objekat 0059 — live inputs are heard with the head stopped exactly on the start too
+        auto container = dynamic_cast<ContainerClip*> (e.clip);
+        const bool reachedOnStart = ! params.forRendering && container != nullptr && container->playsObjLiveInputs();
+
+        combiner->addInput (std::move (e.node), e.timeRange, e.ignoreLatency, reachedOnStart);
+    }
 
     return combiner;
 }
