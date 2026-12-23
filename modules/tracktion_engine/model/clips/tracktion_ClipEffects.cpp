@@ -584,7 +584,8 @@ private:
             if (! writer->isOpen())
                 return false;
 
-            juce::AudioBuffer<float> buffer (bufferToWrite.data.channels, (int) bufferToWrite.getNumChannels(), (int) bufferToWrite.getNumFrames());
+            // Patch local Objekat — 0060: keeps the view's offset, set in the block where the latency ends.
+            auto buffer = toAudioBuffer (bufferToWrite);
             return writer->appendBuffer (buffer, buffer.getNumSamples());
         }
 

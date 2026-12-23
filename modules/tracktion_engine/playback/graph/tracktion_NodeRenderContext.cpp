@@ -402,7 +402,10 @@ NodeRenderContext::WriteResult NodeRenderContext::writeAudioBlock (choc::buffer:
     // Prepare buffer to use
     auto blockSizeSamples = (int) block.getNumFrames();
 
-    juce::AudioBuffer<float> buffer (block.data.channels, numOutputChans, blockSizeSamples);
+    // Patch local Objekat — 0060: the view may start inside its buffer (the block in which the latency
+    // ends), an offset the channel pointers alone do not carry.
+    jassert ((int) block.getNumChannels() >= numOutputChans);
+    auto buffer = toAudioBuffer (block.getFirstChannels ((choc::buffer::ChannelCount) numOutputChans));
 
     // Apply dithering and mag/rms analysis
     if (r.ditheringEnabled && r.bitDepth < 32)
