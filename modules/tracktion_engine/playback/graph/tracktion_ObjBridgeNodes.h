@@ -100,12 +100,18 @@ private:
 
     In a TimedNode (a clip's chain) it is a LEAF and must be ready at once; with a rank >= 1 it owns
     a BridgeGateNode, which stays an always-ready leaf there (no ranked node lives in a clip chain —
-    object taps report -1), and does its work when the reader sits in the root or a container graph. */
+    object taps report -1), and does its work when the reader sits in the root or a container graph.
+
+    `hostInput` (null in a clip's chain, whose nodes run in order) is the signal of the host this key is
+    for: the reader waits for it. A bus can be keyed by one of its OWN objects, whose tap is upstream of
+    the host itself: no rank tells them apart, and a reader without an input would be processed before
+    that tap has written the block. */
 class BridgeReaderNode final : public tracktion::graph::Node,
                                public TracktionEngineNode
 {
 public:
-    BridgeReaderNode (ProcessState&, std::shared_ptr<BridgeBuild>, int readerIndex, int rank, size_t nodeID);
+    BridgeReaderNode (ProcessState&, std::shared_ptr<BridgeBuild>, int readerIndex, int rank, size_t nodeID,
+                      std::shared_ptr<tracktion::graph::Node> hostInput = {});
 
     //==============================================================================
     tracktion::graph::NodeProperties getNodeProperties() override;
@@ -120,6 +126,7 @@ private:
     const size_t nodeID;
     const int declaredLatencyNumSamples;
     std::unique_ptr<tracktion::graph::Node> gate;       // BridgeGateNode, rank >= 1 only
+    std::shared_ptr<tracktion::graph::Node> hostInput;  // waited for, never read
     BridgeBuild::ReaderPlan plan;
     BridgeBuild::Counters* counters = nullptr;
 };

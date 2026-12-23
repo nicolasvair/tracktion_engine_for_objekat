@@ -1822,8 +1822,26 @@ std::unique_ptr<tracktion::graph::Node> createSidechainInputNodeForPlugin (Plugi
                                                                      plugin.itemID.getRawID());
         const int readerRank = (int) plugin.state.getProperty (objbridge_ids::rank, 0);
 
+        // A bus (a stem, the Main) may be keyed by one of its own objects: the reader then waits for the
+        // host's input (@see BridgeReaderNode). The two of them share it, through a node of its own on the
+        // direct side: a SummingNode absorbs the inputs of a sum it is given, and would free this one under
+        // the reader. A clip's chain needs none of it: its nodes run in the order of the data.
+        std::shared_ptr<Node> hostInput;
+
+        bool isInClip = false;      // through the racks and the sends' chains, where getOwnerClip() stops
+
+        for (auto v = plugin.state.getParent(); v.isValid() && ! isInClip; v = v.getParent())
+            isInClip = Clip::isClipState (v);
+
+        if (! isInClip)
+        {
+            hostInput = std::shared_ptr<Node> (std::move (directInput));
+            directInput = makeNode<ForwardingNode> (hostInput, hash ((size_t) 0x0B71D6E6, plugin.itemID.getRawID()));
+        }
+
         sidechainInput = makeNode<BridgeReaderNode> (params.processState, params.bridgeBuild, readerIndex, readerRank,
-                                                     hash ((size_t) 0x0B71D6E5, plugin.itemID.getRawID()));
+                                                     hash ((size_t) 0x0B71D6E5, plugin.itemID.getRawID()),
+                                                     std::move (hostInput));
     }
     else
     {

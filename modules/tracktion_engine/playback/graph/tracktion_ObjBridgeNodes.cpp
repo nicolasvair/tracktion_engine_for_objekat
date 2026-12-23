@@ -236,12 +236,14 @@ void BridgeTapHeadNode::process (ProcessContext& pc)
 
 //==============================================================================
 BridgeReaderNode::BridgeReaderNode (ProcessState& ps, std::shared_ptr<BridgeBuild> buildToUse,
-                                    int index, int rank, size_t id)
+                                    int index, int rank, size_t id,
+                                    std::shared_ptr<tracktion::graph::Node> hostInputToUse)
     : TracktionEngineNode (ps),
       build (std::move (buildToUse)),
       readerIndex (index),
       nodeID (id),
-      declaredLatencyNumSamples (build->getDeclaredLatency (index))
+      declaredLatencyNumSamples (build->getDeclaredLatency (index)),
+      hostInput (std::move (hostInputToUse))
 {
     if (rank >= 1)
         gate = tracktion::graph::makeNode<BridgeGateNode> (rank, nodeID ^ size_t (0x6A7E), build);
@@ -268,15 +270,21 @@ tracktion::graph::NodeProperties BridgeReaderNode::getNodeProperties()
 
 std::vector<tracktion::graph::Node*> BridgeReaderNode::getDirectInputNodes()
 {
-    if (gate != nullptr)
-        return { gate.get() };
+    std::vector<tracktion::graph::Node*> inputs;
 
-    return {};
+    if (hostInput != nullptr)
+        inputs.push_back (hostInput.get());
+
+    if (gate != nullptr)
+        inputs.push_back (gate.get());
+
+    return inputs;
 }
 
 bool BridgeReaderNode::isReadyToProcess()
 {
-    return gate == nullptr || gate->hasProcessed();
+    return (hostInput == nullptr || hostInput->hasProcessed())
+        && (gate == nullptr || gate->hasProcessed());
 }
 
 void BridgeReaderNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationInfo&)
