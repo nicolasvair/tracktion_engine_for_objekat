@@ -1938,7 +1938,11 @@ WaveNodeRealTime::WaveNodeRealTime (const AudioFile& af,
                                     std::shared_ptr<AudioClipPlayhead> playheadToUse)
     : TracktionEngineNode (ps),
       editPositionTime (editTime),
-      loopSectionTime (loop.rescaled (loop.getStart(), speed)),
+      // Patch local Objekat — 0061 : la boucle arrive en temps-CLIP, comme l'offset ; ses DEUX bornes se
+      // multiplient par la vitesse, comme dans l'ancien WaveNode. `rescaled` ancré sur le début ne
+      // mettait à l'échelle que la longueur : la boucle jouait depuis IN ÷ vitesse.
+      loopSectionTime (TimePosition::fromSeconds (loop.getStart().inSeconds() * speed),
+                       TimePosition::fromSeconds (loop.getEnd().inSeconds() * speed)),
       offsetTime (off),
       speedRatio (speed),
       editItemID (itemIDToUse),
