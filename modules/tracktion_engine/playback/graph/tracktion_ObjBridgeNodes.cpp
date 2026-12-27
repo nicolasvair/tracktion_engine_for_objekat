@@ -145,6 +145,8 @@ void BridgeTapNode::process (ProcessContext& pc)
             // The envelope, AFTER the send's plugins and before its level, at the wet's own age (so a
             // latent mini-chain does not make the fade fall early on the wet).
             source.processTapEnvelope (view, 0, n, adjusted);
+            source.processTapAncestors (view, 0, n, pc.referenceSampleRange.getStart(),
+                                        -automationAdjustmentTime.inSeconds(), objCurrentContainerFrame);
 
             midiScratch.clear();
             tapPlugin->prepareForNextBlock (adjusted.getStart());

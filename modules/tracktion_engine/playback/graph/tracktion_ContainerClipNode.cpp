@@ -10,6 +10,9 @@
 
 namespace tracktion::inline engine {
 
+/// Objekat 0064 - the container whose content is being processed on this thread. @see BridgeTapSource::ContainerFrame
+static thread_local const BridgeTapSource::ContainerFrame* objCurrentContainerFrame = nullptr;
+
 //==============================================================================
 //==============================================================================
 ContainerClipNode::ContainerClipNode (ProcessState& editProcessState,
@@ -271,7 +274,13 @@ void ContainerClipNode::process (ProcessContext& pc)
     // Process
     ProcessContext localPC { pc.numSamples, pc.referenceSampleRange,
                              { pc.buffers.audio, pc.buffers.midi } };
-    player.process (localPC);
+    {
+        // Objekat 0064 - the content is played right here, on this thread (a player with no thread of its own).
+        const BridgeTapSource::ContainerFrame frame { containerClipID, sectionEditSampleRange.getStart() + pluginLatencyNumSamples,
+                                                      pc.referenceSampleRange.getStart(), sampleRate, objCurrentContainerFrame };
+        const juce::ScopedValueSetter<const BridgeTapSource::ContainerFrame*> scope (objCurrentContainerFrame, &frame);
+        player.process (localPC);
+    }
 
     // Objekat 0049 (b) - follow what the content played, and in the LAST block we are called for,
     // end what is still held: after it the chain around us is not processed any more.

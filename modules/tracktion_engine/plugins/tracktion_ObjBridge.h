@@ -70,6 +70,29 @@ struct BridgeTapSource
     /// is exact silence past its window, as a plugin of the sender's own chain is.
     virtual void processTapEnvelope (juce::AudioBuffer<float>&, int /*start*/, int /*numSamples*/,
                                      TimeRange /*editTime*/) {}
+
+    /// Objekat 0064 - the time of the containers the tap plays in. A child of a container that LOOPS reads a folded time;
+    /// what a send takes from the groups above it (their window, fades, volume and pan curves) lives on the container's own,
+    /// unfolded time. One frame per container being processed, innermost first, for the length of the block.
+    struct ContainerFrame
+    {
+        EditItemID clipID;
+        int64_t materialStart = 0;             /**< The container's own time of the sample at `referenceStart`, in samples. */
+        int64_t referenceStart = 0;
+        double sampleRate = 44100.0;
+        const ContainerFrame* outer = nullptr;
+
+        double materialTime (int64_t referenceSample) const noexcept
+        {
+            return (double) (materialStart + (referenceSample - referenceStart)) / sampleRate;
+        }
+    };
+
+    /// Called right after processTapEnvelope, on the audio thread: `ageSeconds` is the copy's age (to take off the
+    /// frames' times), `innermost` null when the tap is in no container.
+    virtual void processTapAncestors (juce::AudioBuffer<float>&, int /*start*/, int /*numSamples*/,
+                                      int64_t /*referenceStart*/, double /*ageSeconds*/,
+                                      const ContainerFrame* /*innermost*/) {}
 };
 
 //==============================================================================
