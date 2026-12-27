@@ -244,6 +244,19 @@ public:
         preparedNodeObject.releaseStaleNonRealTime();
     }
 
+    /** Sets the Node to play, prepared as the successor of ANOTHER player's graph (objekat 0065): the state its
+        nodes can take over is there, and that player goes on playing it meanwhile. */
+    void setNodeContinuing (std::unique_ptr<Node> newNode, NodeGraph* graphToContinue, double sampleRateToUse, int blockSizeToUse)
+    {
+        postNewGraph (prepareToPlay (std::move (newNode), graphToContinue, sampleRateToUse, blockSizeToUse,
+                                     useMemoryPool, disableLatencyComp));
+    }
+
+    /** The last graph handed over, taken by the real-time thread or not. Message thread (objekat 0065). */
+    NodeGraph* getLastGraph() const     { return lastGraphPosted; }
+
+    bool isNewGraphPending() const      { return preparedNodeObject.isPushPending(); }   // objekat 0065
+
     /** Returns the current sample rate. */
     double getSampleRate() const
     {

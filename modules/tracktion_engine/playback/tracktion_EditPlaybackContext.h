@@ -33,6 +33,9 @@ public:
         (a volume about to be unmounted) calls this after rebuilding the graph. Message thread. (objekat 0054) */
     void releaseStalePlaybackGraph();
 
+    /** True while the audio thread is still playing the graph before the last rebuild (objekat 0065). */
+    bool isNewPlaybackGraphPending() const;
+
     void createPlayAudioNodes (TimePosition startTime);
     void createPlayAudioNodesIfNeeded (TimePosition startTime);
     void reallocate();

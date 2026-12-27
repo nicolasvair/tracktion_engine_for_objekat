@@ -2485,6 +2485,7 @@ void AudioClipBase::timerCallback()
 
         if (! getAudioFile().isValid())
         {
+            waitingForPlaybackFile = true;
             createNewProxyAsync();
             return;
         }
@@ -2523,9 +2524,17 @@ void AudioClipBase::timerCallback()
         }
 
         // poll until the proxy is ready..
+        waitingForPlaybackFile = true;
         startTimer (100);
         return;
     }
+
+    // objekat 0065: the same file, there all along: it is the one being played. Releasing it here, 600 ms after ANY
+    // change of the clip, left every clip that reads it silent until the cache had mapped it again.
+    if (! proxyChanged && ! waitingForPlaybackFile)
+        return;
+
+    waitingForPlaybackFile = false;
 
     // Proxy file exists — restart playback to use it
     if (! proxyChanged)

@@ -220,6 +220,9 @@ public:
     bool isReadyToProcess() override;
     void process (ProcessContext&) override;
 
+    /** The same file read the same way, wherever the clip lies (objekat 0065). */
+    bool playsSameMatterAs (const WaveNodeRealTime&) const;
+
 private:
     //==============================================================================
     BeatRange editPositionBeats, loopSectionBeats;
@@ -254,6 +257,17 @@ private:
     std::shared_ptr<std::vector<float>> channelState;
     std::shared_ptr<BeatDuration> dynamicOffsetBeats = std::make_shared<BeatDuration>();
 
+    /** objekat 0065: where the last block played ended, in the player's own count of samples and in the file. The node
+        that plays the same matter in the next graph (the clip itself, a piece cut from it, the clip an undo puts back)
+        reads it: when it starts at that very sample of both, it carries on and nothing has to be softened. */
+    struct Trail
+    {
+        std::atomic<int64_t> streamEnd { std::numeric_limits<int64_t>::min() };
+        std::atomic<double> fileEnd { 0.0 };
+    };
+
+    std::shared_ptr<Trail> trail = std::make_shared<Trail>(), continues;
+
     std::shared_ptr<tempo::Sequence> fileTempoSequence;
     std::shared_ptr<tempo::Sequence::Position> fileTempoPosition;
     SyncTempo syncTempo = SyncTempo::no;
@@ -264,6 +278,9 @@ private:
     bool buildAudioReaderGraph();
     void replaceStateIfPossible (NodeGraph*);
     void replaceStateIfPossible (WaveNodeRealTime&);
+    void findWhatThisContinues (NodeGraph&);
+    double fileDistance (double, double) const;
+    TimePosition getFileTime (TimePosition editTime) const;
     void processSection (ProcessContext&);
     tempo::Key getKeyToSyncTo (TimePosition) const;
 

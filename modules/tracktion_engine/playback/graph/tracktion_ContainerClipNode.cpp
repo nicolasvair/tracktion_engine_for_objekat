@@ -94,30 +94,58 @@ std::vector<Node*> ContainerClipNode::getInternalNodes()
 
 void ContainerClipNode::prepareToPlay (const tracktion::graph::PlaybackInitialisationInfo& info)
 {
-    if (info.nodeGraphToReplace != nullptr)
-        if (auto oldNode = findNodeWithID<ContainerClipNode> (*info.nodeGraphToReplace, getNodeProperties().nodeID))
-            playerContext = oldNode->playerContext;
-
-    if (! playerContext)
+    if (! input)
     {
-        playerContext = std::make_shared<PlayerContext>();
-        playerContext->player.setNumThreads (0);
+        assert (player != nullptr && player->getSampleRate() == info.sampleRate);
+        return;
+    }
+
+    ContainerClipNode* oldNode = nullptr;
+
+    const auto now = TimePosition::fromSamples (getPlayHead().getPosition(), info.sampleRate);
+    constexpr auto margin = TimeDuration::fromSeconds (1.0);
+    const bool isUnderHead = getPlayHead().isPlaying()
+                              && now + margin >= tempoPosition->set (clipPosition.getStart())
+                              && now - margin <= tempoPosition->set (clipPosition.getEnd());
+
+    if (info.nodeGraphToReplace != nullptr)
+    {
+        oldNode = findNodeWithID<ContainerClipNode> (*info.nodeGraphToReplace, getNodeProperties().nodeID);
+
+        if (oldNode != nullptr)
+            transport = oldNode->transport;
+        else if (isUnderHead)
+            oldNode = findWhatThisContinues (*info.nodeGraphToReplace, now);
+    }
+
+    if (! transport)
+    {
+        transport = std::make_shared<LocalTransport>();
+
+        // The nodes inside look for what they continue at the head's position, @see process()
+        if (isUnderHead)
+        {
+            const auto origin = tempoPosition->set (clipPosition.getStart() - clipOffset);
+            const auto loopStart = tempoPosition->set (loopRange.getStart());
+            const auto loopLength = (tempoPosition->set (loopRange.getEnd()) - loopStart).inSeconds();
+            auto local = (now - origin).inSeconds() + pluginLatencyNumSamples / info.sampleRate;
+
+            if (loopLength > 0.0)
+                local = std::fmod (std::max (0.0, local), loopLength);
+
+            transport->playHead.play();
+            transport->playHead.overridePosition ((int64_t) std::llround ((loopStart.inSeconds() + local) * info.sampleRate));
+        }
 
         // We need to create our own Tempo::Position as we'll apply an offset so it stays in sync with the Edit's tempo sequence
         // Make sure we do this before we overwrite the default ProcessState
         if (auto tempoSequence = getProcessState().getTempoSequence())
-            playerContext->processState.setTempoSequence (tempoSequence);
-    }
-
-    if (! input)
-    {
-        assert (playerContext->player.getSampleRate() == info.sampleRate);
-        return;
+            transport->processState.setTempoSequence (tempoSequence);
     }
 
     // Set the ProcessState used for all the child nodes so they use the local time, not the Edit time
     visitNodes (*input,
-                [localProcessState = &playerContext->processState] (auto& node)
+                [localProcessState = &transport->processState] (auto& node)
                 {
                     if (auto ten = dynamic_cast<TracktionEngineNode*> (&node))
                         ten->setProcessState (*localProcessState);
@@ -127,8 +155,71 @@ void ContainerClipNode::prepareToPlay (const tracktion::graph::PlaybackInitialis
                             ten->setProcessState (*localProcessState);
                 }, true);
 
-    playerContext->player.setNode (std::move (input),
-                                   info.sampleRate, info.blockSize);
+    player = std::make_unique<TracktionNodePlayer> (transport->processState);
+    player->setNumThreads (0);
+    player->setNodeContinuing (std::move (input),
+                               oldNode != nullptr && oldNode->player != nullptr ? oldNode->player->getLastGraph() : nullptr,
+                               info.sampleRate, info.blockSize);
+}
+
+/** The wave nodes under a node, those a CombiningNode keeps to itself included. */
+static void collectWaveNodes (Node& root, std::vector<WaveNodeRealTime*>& found)
+{
+    visitNodes (root, [&found] (auto& node)
+    {
+        if (auto wave = dynamic_cast<WaveNodeRealTime*> (&node))
+            found.push_back (wave);
+
+        for (auto internal : node.getInternalNodes())
+            if (internal != nullptr)
+                collectWaveNodes (*internal, found);
+    }, true);
+}
+
+/** objekat 0065: the piece a cut has just made carries on what another container was playing. The two do not share an ID,
+    nor even a local time (the children of the right piece are moved to its start): they are told by what they play. */
+ContainerClipNode* ContainerClipNode::findWhatThisContinues (NodeGraph& oldGraph, TimePosition now)
+{
+    std::vector<WaveNodeRealTime*> ours;
+    collectWaveNodes (*input, ours);
+
+    // The one that is playing: the pieces already cut from the same group play the same matter too, before and after.
+    const auto distanceFromHead = [&] (ContainerClipNode& n)
+    {
+        return std::max ({ 0.0, (n.tempoPosition->set (n.clipPosition.getStart()) - now).inSeconds(),
+                                (now - n.tempoPosition->set (n.clipPosition.getEnd())).inSeconds() });
+    };
+
+    ContainerClipNode* best = nullptr;
+    int bestCount = 0;
+    double bestDistance = 0.0;
+
+    for (auto& entry : oldGraph.sortedNodes)
+    {
+        auto other = dynamic_cast<ContainerClipNode*> (entry.node);
+
+        if (other == nullptr || other->player == nullptr || other->player->getLastGraph() == nullptr)
+            continue;
+
+        int count = 0;
+
+        for (auto& inner : other->player->getLastGraph()->sortedNodes)
+            if (auto wave = dynamic_cast<WaveNodeRealTime*> (inner.node))
+                count += std::any_of (ours.begin(), ours.end(), [wave] (auto w) { return w->playsSameMatterAs (*wave); }) ? 1 : 0;
+
+        if (count == 0)
+            continue;
+
+        if (const auto distance = distanceFromHead (*other);
+            best == nullptr || distance < bestDistance || (distance == bestDistance && count > bestCount))
+        {
+            best = other;
+            bestCount = count;
+            bestDistance = distance;
+        }
+    }
+
+    return best;
 }
 
 bool ContainerClipNode::isReadyToProcess()
@@ -189,11 +280,9 @@ void ContainerClipNode::process (ProcessContext& pc)
     // Process buffer
     // Add an offset to ProcessState so the tempo positions can be synced up
 
-    auto& player = playerContext->player;
-
     auto& editPlayHead = getPlayHead();
     auto& editPlayHeadState = getPlayHeadState();
-    auto& localPlayHead = playerContext->playHead;
+    auto& localPlayHead = transport->playHead;
 
     // Calculate sample positions of clip as these will vary when the tempo changes
     const auto editStartBeatOfLocalTimeline = clipPosition.getStart() - clipOffset;
@@ -225,7 +314,7 @@ void ContainerClipNode::process (ProcessContext& pc)
 
     // Syncronise positions
     const auto playheadOffset = toSamples (editStartTimeOfLocalTimeline, sampleRate);
-    playerContext->processState.setPlaybackSpeedRatio (getPlaybackSpeedRatio());
+    transport->processState.setPlaybackSpeedRatio (getPlaybackSpeedRatio());
 
     // Lecture anticipée : +L AVANT le wrap de boucle, sinon l'avance sortirait de la plage
     // bouclée au lieu de repasser au début.
@@ -279,7 +368,7 @@ void ContainerClipNode::process (ProcessContext& pc)
         const BridgeTapSource::ContainerFrame frame { containerClipID, sectionEditSampleRange.getStart() + pluginLatencyNumSamples,
                                                       pc.referenceSampleRange.getStart(), sampleRate, objCurrentContainerFrame };
         const juce::ScopedValueSetter<const BridgeTapSource::ContainerFrame*> scope (objCurrentContainerFrame, &frame);
-        player.process (localPC);
+        player->process (localPC);
     }
 
     // Objekat 0049 (b) - follow what the content played, and in the LAST block we are called for,

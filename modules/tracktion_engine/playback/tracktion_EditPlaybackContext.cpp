@@ -219,6 +219,8 @@ struct EditPlaybackContext::NodePlaybackContext
         player.releaseStaleGraph();
     }
 
+    bool isNewGraphPending() const      { return player.isNewGraphPending(); }   // objekat 0065
+
     int getLatencySamples() const
     {
         return latencySamples;
@@ -836,6 +838,11 @@ void EditPlaybackContext::clearNodes()
         nodePlaybackContext->clearNode();
         nodePlaybackContext->setNumThreads (0);
     }
+}
+
+bool EditPlaybackContext::isNewPlaybackGraphPending() const
+{
+    return nodePlaybackContext != nullptr && nodePlaybackContext->isNewGraphPending();
 }
 
 void EditPlaybackContext::releaseStalePlaybackGraph()

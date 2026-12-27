@@ -56,15 +56,22 @@ private:
     std::unique_ptr<tracktion::graph::Node> input;
     NodeProperties nodeProperties { input->getNodeProperties() };
 
-    struct PlayerContext
+    /** The container's own time: it outlives the graphs, so that a rebuild is not a jump. */
+    struct LocalTransport
     {
         graph::PlayHead playHead;
         graph::PlayHeadState playHeadState { playHead };
         ProcessState processState { playHeadState };
-        TracktionNodePlayer player { processState };
     };
 
-    std::shared_ptr<PlayerContext> playerContext;
+    std::shared_ptr<LocalTransport> transport;
+
+    /** objekat 0065: one player per node, never handed from one graph to the next. Handed over, it received the NEW
+        content as soon as this node was prepared, while the old graph was still playing it: a group cut behind the
+        head fell silent for as long as the rest of the project took to build. */
+    std::unique_ptr<TracktionNodePlayer> player;
+
+    ContainerClipNode* findWhatThisContinues (NodeGraph&, TimePosition now);
 
     // Objekat 0049 (b) - the notes this node has handed to the chain around it and not yet ended.
     // The chain (an instrument mounted on the group) is only called while this node is inside its

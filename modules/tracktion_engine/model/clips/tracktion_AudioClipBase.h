@@ -742,6 +742,7 @@ protected:
 
     RenderManager::Job::Ptr renderJob;
     AudioFile lastProxy;
+    bool waitingForPlaybackFile = false;     // objekat 0065: asked for, not there yet
 
     //==============================================================================
     /** Triggers a source or proxy render after a timeout. Call this if something changes that

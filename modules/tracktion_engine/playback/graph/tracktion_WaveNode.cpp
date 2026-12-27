@@ -409,9 +409,9 @@ public:
             {
                 switch (resamplingQuality)
                 {
-                    case ResamplingQuality::sincFast:   return src::SRC_SINC_FASTEST;
-                    case ResamplingQuality::sincMedium: return src::SRC_SINC_MEDIUM_QUALITY;
-                    case ResamplingQuality::sincBest:   return src::SRC_SINC_BEST_QUALITY;
+                    case ResamplingQuality::sincFast:   filterReach = 24;  return src::SRC_SINC_FASTEST;
+                    case ResamplingQuality::sincMedium: filterReach = 48;  return src::SRC_SINC_MEDIUM_QUALITY;
+                    case ResamplingQuality::sincBest:   filterReach = 150; return src::SRC_SINC_BEST_QUALITY;
                     case ResamplingQuality::lagrange:   [[ fallthrough ]];
                     default: assert (false); return src::SRC_SINC_FASTEST;
                 }
@@ -435,19 +435,14 @@ public:
 
     void setPosition (SampleCount t) override
     {
-        if (std::abs (t - getReadPosition()) <= 1)
-            return;
-
-        readPosition = (double) t;
-
-        source->setPosition (TimePosition::fromSamples (t, destSampleRate));
-
-        src_reset (src_state);
+        if (std::abs (t - getReadPosition()) > 1)
+            seek ((double) t);
     }
 
     void setPosition (TimePosition t) override
     {
-        setPosition (toSamples (t, destSampleRate));
+        if (std::abs (toSamples (t, destSampleRate) - getReadPosition()) > 1)
+            seek (t.inSeconds() * destSampleRate);
     }
 
     double getSampleRate() override
@@ -519,10 +514,53 @@ public:
     double speedRatio = 1.0, readPosition = 0.0;
     float gains[2] = { 1.0f, 1.0f };
     bool failedToRead = false;
+    int filterReach = 48;       // half the filter's length, in samples of the slower of the two rates
 
     SampleCount getReadPosition() const
     {
         return static_cast<SampleCount> (readPosition + 0.5);
+    }
+
+    /** objekat 0065: a jump lands with the filter already FULL of what precedes the position. Started empty, the
+        filter gave some 25 wrong samples, so a clip cut while playing, or read from its middle, was not the clip.
+        The source starts a little earlier and what comes out before the position is thrown away. How much earlier
+        is chosen so that the source position is a whole sample: the phase is then the one a reader that had never
+        jumped would have, whatever the two rates and the speed.
+    */
+    void seek (double newPosition)
+    {
+        readPosition = newPosition;
+
+        const auto ratio = sampleRatio * speedRatio;
+        const auto sourcePosition = newPosition * sampleRatio;
+        const auto fewest = (int) std::min (2048.0, std::ceil (filterReach * std::max (1.0, 1.0 / ratio)));
+
+        int framesToSkip = fewest;
+        double bestError = 1.0;
+
+        for (int n = fewest; n < fewest + 160 && bestError > 1.0e-6; ++n)
+        {
+            const auto p = sourcePosition - n * ratio;
+
+            if (const auto error = std::abs (p - std::round (p)); error < bestError - 1.0e-9)
+            {
+                bestError = error;
+                framesToSkip = n;
+            }
+        }
+
+        source->setPosition (static_cast<SampleCount> (std::llround (sourcePosition - framesToSkip * ratio)));
+        src_reset (src_state);
+
+        for (int left = framesToSkip; left > 0;)
+        {
+            const auto n = std::min (left, (int) chunkSize);
+
+            if (src_callback_read (src_state, 1.0 / ratio, n, interleavedOutputScratchBuffer.getView().data.data) != n)
+                break;
+
+            left -= n;
+        }
     }
 
     static long srcReadCallback (void* data, float** destInterleavedSampleData)
@@ -2336,6 +2374,80 @@ void WaveNodeRealTime::replaceStateIfPossible (NodeGraph* nodeGraphToReplace)
 
     if (auto oldWaveNode = findNodeWithID<WaveNodeRealTime> (*nodeGraphToReplace, (size_t) editItemID.getRawID()))
         replaceStateIfPossible (*oldWaveNode);
+
+    if (! editReader)
+        findWhatThisContinues (*nodeGraphToReplace);
+}
+
+TimePosition WaveNodeRealTime::getFileTime (TimePosition editTime) const
+{
+    const auto intoClip = editTime - editPositionTime.getStart();
+
+    if (timeWarp != nullptr)   // objekat 0055 : même correspondance que le lecteur
+        return TimePosition::fromSeconds ((timeWarp->sourceAt (intoClip.inSeconds()) + offsetTime.inSeconds()) * speedRatio);
+
+    return TimePosition::fromSeconds ((intoClip + offsetTime).inSeconds() * speedRatio);
+}
+
+bool WaveNodeRealTime::playsSameMatterAs (const WaveNodeRealTime& other) const
+{
+    const auto near = [] (TimePosition a, TimePosition b) { return std::abs ((a - b).inSeconds()) < 2.0e-6; };
+    const auto isPlain = [] (const WaveNodeRealTime& n)
+    {
+        return n.syncTempo == SyncTempo::no && n.syncPitch == SyncPitch::no
+            && n.timeStretcherMode == TimeStretcher::Mode::disabled;
+    };
+
+    return isPlain (*this) && isPlain (other)
+        && other.audioFile == audioFile
+        && near (other.loopSectionTime.getStart(), loopSectionTime.getStart())
+        && near (other.loopSectionTime.getEnd(), loopSectionTime.getEnd());
+}
+
+double WaveNodeRealTime::fileDistance (double a, double b) const
+{
+    const auto lap = loopSectionTime.getLength().inSeconds();
+    return std::abs (lap > 0.0 ? std::remainder (a - b, lap) : a - b);
+}
+
+void WaveNodeRealTime::findWhatThisContinues (NodeGraph& oldGraph)
+{
+    // objekat 0065: under the playhead only. Everywhere else the first block is the clip's own start, and this
+    // search reads the whole old graph: it must not be paid once per clip of the project.
+    if (! getPlayHead().isPlaying())
+        return;
+
+    const auto now = TimePosition::fromSamples (getPlayHead().getPosition(), outputSampleRate);
+    constexpr auto margin = TimeDuration::fromSeconds (1.0);
+
+    if (now + margin < editPositionTime.getStart() || now - margin > editPositionTime.getEnd())
+        return;
+
+    // The audio thread goes on meanwhile: this only picks the likeliest, processSection() checks it to the sample.
+    // The one that is PLAYING first (a piece of an earlier lap ended near here too), then the nearest in the file.
+    constexpr int64_t aFewBlocks = 8192;
+    auto latest = std::numeric_limits<int64_t>::min();
+    double nearest = 0.25;
+
+    for (auto& entry : oldGraph.sortedNodes)
+        if (auto other = dynamic_cast<WaveNodeRealTime*> (entry.node); other != nullptr && playsSameMatterAs (*other))
+            for (auto& t : { other->trail, other->continues })
+            {
+                const auto end = t != nullptr ? t->streamEnd.load() : std::numeric_limits<int64_t>::min();
+
+                if (end == std::numeric_limits<int64_t>::min())
+                    continue;
+
+                const auto d = fileDistance (t->fileEnd.load(), getFileTime (now).inSeconds());
+                const bool isLater = latest == std::numeric_limits<int64_t>::min() || end > latest + aFewBlocks;
+
+                if (d < 0.25 && (isLater || (end > latest - aFewBlocks && d < nearest)))
+                {
+                    latest = end;
+                    nearest = d;
+                    continues = t;
+                }
+            }
 }
 
 void WaveNodeRealTime::replaceStateIfPossible (WaveNodeRealTime& other)
@@ -2345,6 +2457,8 @@ void WaveNodeRealTime::replaceStateIfPossible (WaveNodeRealTime& other)
 
     // This will be used to fade out the last block if the state hash is different
     channelState = other.channelState;
+    trail = other.trail;
+    continues = other.continues;
 
     if (other.stateHash != stateHash)
         return;
@@ -2395,11 +2509,7 @@ void WaveNodeRealTime::processSection (ProcessContext& pc)
     {
         if (editReader->isTimeBased())
         {
-            auto fileTime = (sectionEditTime.getStart() - toDuration (editPositionTime.getStart()) + offsetTime) * speedRatio;
-
-            if (timeWarp != nullptr)   // objekat 0055 : même correspondance que le lecteur
-                fileTime = TimePosition::fromSeconds ((timeWarp->sourceAt ((sectionEditTime.getStart() - editPositionTime.getStart()).inSeconds())
-                                                       + offsetTime.inSeconds()) * speedRatio);
+            auto fileTime = getFileTime (sectionEditTime.getStart());
 
             if (! loopSectionTime.isEmpty() && fileTime >= loopSectionTime.getStart())
             {
@@ -2456,13 +2566,31 @@ void WaveNodeRealTime::processSection (ProcessContext& pc)
     uint32_t lastSampleFadeLength = (isFirstBlock && ! sectionContainsStartOfClip) ? std::min (numFrames, 10u) : 0;
     isFirstBlock = false;
 
+    // objekat 0065: a new reader that takes up exactly where another left the same matter has nothing to soften.
+    // That holds for a jump too: the piece cut from a group has a playhead of its own, which has just "jumped".
+    const auto carriesOnFrom = [&] (const std::shared_ptr<Trail>& t)
+    {
+        return t != nullptr && editReader->isTimeBased()
+            && t->streamEnd.load() == pc.referenceSampleRange.getStart()
+            && fileDistance (t->fileEnd.load(), getFileTime (sectionEditTime.getStart()).inSeconds()) * outputSampleRate < 0.5;
+    };
+
+    const bool carriesOn = carriesOnFrom (trail) || carriesOnFrom (continues);
+
+    if (carriesOn)
+        lastSampleFadeLength = 0;
+
     if (editReader->read (sectionEditBeats, sectionEditTime, pc.buffers.audio, isContiguous, getPlaybackSpeedRatio()))
     {
-        if (! isContiguous && (! getPlayHeadState().isFirstBlockOfLoop()) && (! sectionContainsStartOfClip))
+        if (! carriesOn && ! isContiguous && (! getPlayHeadState().isFirstBlockOfLoop()) && (! sectionContainsStartOfClip))
             lastSampleFadeLength = std::min (numFrames, 40u);
+
+        trail->fileEnd.store (getFileTime (sectionEditTime.getEnd()).inSeconds());
+        trail->streamEnd.store (pc.referenceSampleRange.getEnd());
     }
     else
     {
+        trail->streamEnd.store (std::numeric_limits<int64_t>::min());
         lastSampleFadeLength = std::min (numFrames, 40u);
         isFirstBlock = true; // Fade in the next block to avoid clicks
     }

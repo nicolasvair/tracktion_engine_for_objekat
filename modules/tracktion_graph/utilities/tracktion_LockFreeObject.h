@@ -85,6 +85,13 @@ public:
             pendingObjectStorage = {};
     }
 
+    /** True while a pushed object has not been taken by the real-time thread yet: until then it is still using the
+        one before (objekat 0065). */
+    bool isPushPending() const
+    {
+        return pendingObject.load() != nullptr;
+    }
+
     /** Retains the object for use in a real time thread.
         If a previous push call has finished, this will update and use the newly pushed object.
         If a clear call is in progress this will return nullptr.

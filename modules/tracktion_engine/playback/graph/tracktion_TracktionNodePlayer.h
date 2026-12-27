@@ -115,6 +115,17 @@ public:
         nodePlayer.releaseStaleGraph();
     }
 
+    /** @see LockFreeMultiThreadedNodePlayer::setNodeContinuing (objekat 0065) */
+    void setNodeContinuing (std::unique_ptr<tracktion::graph::Node> newNode, tracktion::graph::NodeGraph* graphToContinue,
+                            double sampleRateToUse, int blockSizeToUse)
+    {
+        nodePlayer.setNodeContinuing (std::move (newNode), graphToContinue, sampleRateToUse, blockSizeToUse);
+    }
+
+    tracktion::graph::NodeGraph* getLastGraph() const   { return nodePlayer.getLastGraph(); }
+
+    bool isNewGraphPending() const      { return nodePlayer.isNewGraphPending(); }   // objekat 0065
+
     /** Returns the current sample rate. */
     double getSampleRate() const
     {
