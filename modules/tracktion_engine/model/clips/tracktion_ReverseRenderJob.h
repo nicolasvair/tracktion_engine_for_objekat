@@ -48,8 +48,8 @@ protected:
         {
             tempFile.overwriteTargetFileWithTemporary();
         }
-        else
-        {
+        else if (! shouldExit())    // objekat 0066 — ABANDONED (its last clip went away) is no failure: the
+        {                           // copy below would pass for the reversed file, for every clip to come
             // if we fail here just copy the source to the destination to avoid loops
             source.copyFileTo (proxy.getFile());
             jassertfalse;
